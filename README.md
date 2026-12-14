@@ -109,7 +109,7 @@ Each update keeps the previous install as `~/.local/share/terrain3d/project.prev
 ./update.sh --rollback
 ```
 
-`--rollback` swaps `project` and `project.prev`, checks that Godot still loads Terrain3D, and puts the current install back if it does not. Running it a second time swaps back. The kept copy is a full copy of the project, so expect free disk space of about the install size.
+`--rollback` swaps `project` and `project.prev`, checks that Godot still loads Terrain3D, and puts the current install back if it does not. It also restores the kept commit stamp (`install-manifest.prev.json`, `install-source.prev.txt`), so `terrain3d --version` and the manifest name the commit that is really installed. Running it a second time swaps back. The kept copy is a full copy of the project, so expect free disk space of about the install size.
 
 ---
 
