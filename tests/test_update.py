@@ -168,3 +168,46 @@ def test_rollback_without_a_previous_install_fails(tmp_path: Path) -> None:
     res = _run([UPDATE_SH, "--rollback"], env)
     assert res.returncode == 1
     assert "No previous install" in res.stderr
+
+
+@pytest.mark.skipif(
+    not (LOCAL_GODOT.is_file() and LOCAL_PROJECT.is_dir()),
+    reason="Local Godot 4.7.2 binary and Terrain3D checkout required for offline update test",
+)
+def test_update_succeeds_for_an_install_without_shortcuts(tmp_path: Path) -> None:
+    """install.sh --no-menu --no-desktop is documented, so update.sh must not
+    fail on the shortcut state it deliberately leaves alone."""
+    env = _isolated_env(tmp_path)
+    installed = _run(
+        [INSTALL_SH, "--godot", LOCAL_GODOT, "--source-project", LOCAL_PROJECT, "--no-menu", "--no-desktop"],
+        env,
+    )
+    assert installed.returncode == 0, installed.stderr
+
+    res = _run([UPDATE_SH, "--repo", LOCAL_PROJECT.parent, "--skip-build"], env)
+    assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+    assert "[OK]   Godot loads Terrain3D and Terrain3DData" in res.stdout
+    assert "Update complete" in res.stdout
+
+
+@pytest.mark.skipif(
+    not (LOCAL_GODOT.is_file() and LOCAL_PROJECT.is_dir()),
+    reason="Local Godot 4.7.2 binary and Terrain3D checkout required for offline update test",
+)
+def test_rollback_refuses_an_incomplete_previous_install(tmp_path: Path) -> None:
+    env = _isolated_env(tmp_path)
+    prefix = Path(env["XDG_DATA_HOME"]) / "terrain3d"
+
+    installed = _run([INSTALL_SH, "--godot", LOCAL_GODOT, "--source-project", LOCAL_PROJECT], env)
+    assert installed.returncode == 0, installed.stderr
+    updated = _run([UPDATE_SH, "--repo", LOCAL_PROJECT.parent, "--skip-build"], env)
+    assert updated.returncode == 0, updated.stderr
+
+    # Break the kept copy: a rollback to it would leave a broken install.
+    (prefix / "project.prev" / "addons" / "terrain_3d" / "bin" / "libterrain.linux.release.x86_64.so").unlink()
+
+    res = _run([UPDATE_SH, "--rollback"], env)
+    assert res.returncode == 1
+    assert "missing its release library" in res.stderr
+    # The working install must still be in place.
+    assert (prefix / "project" / "addons" / "terrain_3d" / "bin" / "libterrain.linux.release.x86_64.so").is_file()

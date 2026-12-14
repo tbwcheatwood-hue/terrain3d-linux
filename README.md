@@ -101,7 +101,15 @@ If you build Terrain3D from source, refresh the per-user install with one comman
 ./update.sh --skip-build                # reuse the libraries already built
 ```
 
-`update.sh` finds the checkout (`../Terrain3D` by default, or `$TERRAIN3D_REPO`), rebuilds `template_debug` and `template_release` with `scons`, reinstalls from the checkout while keeping the existing menu and desktop shortcuts, then verifies that both installed libraries match the build, runs `doctor.sh`, and prints the installed version. Use `--prefix DIR`, `--godot PATH`, `--scons PATH`, and `--jobs N` to override the defaults.
+`update.sh` finds the checkout (`../Terrain3D` by default, or `$TERRAIN3D_REPO`), rebuilds `template_debug` and `template_release` with `scons`, reinstalls from the checkout while keeping the existing menu and desktop shortcuts, then verifies that both installed libraries match the build, that Godot loads `Terrain3D` and `Terrain3DData`, and prints the installed version. Use `--prefix DIR`, `--godot PATH`, `--scons PATH`, `--jobs N`, and `--skip-build` to override the defaults.
+
+Each update keeps the previous install as `~/.local/share/terrain3d/project.prev`. If a build or install turns out bad, undo it with:
+
+```bash
+./update.sh --rollback
+```
+
+`--rollback` swaps `project` and `project.prev`, checks that Godot still loads Terrain3D, and puts the current install back if it does not. Running it a second time swaps back. The kept copy is a full copy of the project, so expect free disk space of about the install size.
 
 ---
 

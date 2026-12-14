@@ -256,6 +256,13 @@ with open(out_path, "w", encoding="utf-8") as f:
     f.write("\n")
 PYEOF
 
+# Plain-text stamp for the launcher: reading JSON with sed is fragile.
+if [[ -n "$T3D_COMMIT" ]]; then
+  printf 'Source: %s\n' "${T3D_BRANCH:+$T3D_BRANCH @ }$T3D_COMMIT" >"$PREFIX/install-source.txt"
+else
+  rm -f "$PREFIX/install-source.txt"
+fi
+
 # 5. Install CLI launcher ~/.local/bin/terrain3d
 BIN_DIR="$HOME/.local/bin"
 LAUNCHER="$BIN_DIR/terrain3d"
@@ -318,12 +325,8 @@ while [[ \$# -gt 0 ]]; do
       ;;
     --version)
       echo "Terrain3D v1.1.0-stable (Godot \$("\$GODOT_BIN" --version | head -n 1))"
-      if [[ -f "\$PREFIX/install-manifest.json" ]]; then
-        COMMIT="\$(sed -n 's/.*"terrain3d_commit": "\\([^"]*\\)".*/\\1/p' "\$PREFIX/install-manifest.json")"
-        BRANCH="\$(sed -n 's/.*"terrain3d_branch": "\\([^"]*\\)".*/\\1/p' "\$PREFIX/install-manifest.json")"
-        if [[ -n "\$COMMIT" && "\$COMMIT" != "null" ]]; then
-          echo "Source: \${BRANCH:+\$BRANCH @ }\$COMMIT"
-        fi
+      if [[ -f "\$PREFIX/install-source.txt" ]]; then
+        cat "\$PREFIX/install-source.txt"
       fi
       exit 0
       ;;

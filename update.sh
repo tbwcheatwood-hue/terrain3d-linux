@@ -39,6 +39,28 @@ resolve_abs() {
   esac
 }
 
+# True when the given prefix loads the Terrain3D extension classes in Godot.
+verify_classes() {
+  local prefix="$1"
+  local godot="$prefix/godot-bin"
+  if [[ ! -x "$godot" ]]; then
+    return 1
+  fi
+  local tmpdir script rc=0
+  tmpdir="$(mktemp -d)"
+  script="$tmpdir/verify_terrain3d.gd"
+  cat >"$script" <<'GD'
+extends SceneTree
+
+func _init() -> void:
+	var ok := ClassDB.class_exists(&"Terrain3D") and ClassDB.class_exists(&"Terrain3DData")
+	quit(0 if ok else 1)
+GD
+  "$godot" --headless --path "$prefix/project" --script "$script" >/dev/null 2>&1 || rc=$?
+  rm -rf "$tmpdir"
+  return $rc
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo)
@@ -94,6 +116,16 @@ if [[ $ROLLBACK -eq 1 ]]; then
     echo "Each update keeps one copy as project.prev." >&2
     exit 1
   fi
+  if [[ ! -f "$PREFIX/project.prev/project.godot" ]]; then
+    echo "The kept copy in $PREFIX/project.prev is incomplete; not rolling back." >&2
+    exit 1
+  fi
+  for target in debug release; do
+    if [[ ! -f "$PREFIX/project.prev/addons/terrain_3d/bin/libterrain.linux.$target.x86_64.so" ]]; then
+      echo "The kept copy is missing its $target library; not rolling back." >&2
+      exit 1
+    fi
+  done
   if [[ -d "$PREFIX/project" ]]; then
     mv "$PREFIX/project" "$PREFIX/project.rejected.$$"
     mv "$PREFIX/project.prev" "$PREFIX/project"
@@ -101,12 +133,17 @@ if [[ $ROLLBACK -eq 1 ]]; then
   else
     mv "$PREFIX/project.prev" "$PREFIX/project"
   fi
-  echo "Rolled back to the previous install in $PREFIX/project."
-  echo "The rejected install is kept in $PREFIX/project.prev; run --rollback again to swap back."
-  if ! bash "$SCRIPT_DIR/doctor.sh" --prefix "$PREFIX"; then
-    echo "Rolled back, but doctor.sh reports problems." >&2
+  if ! verify_classes "$PREFIX"; then
+    echo "The previous install does not load Terrain3D; putting the current one back." >&2
+    if [[ -d "$PREFIX/project.prev" ]]; then
+      mv "$PREFIX/project" "$PREFIX/project.broken.$$"
+      mv "$PREFIX/project.prev" "$PREFIX/project"
+      rm -rf "$PREFIX/project.broken.$$"
+    fi
     exit 1
   fi
+  echo "Rolled back to the previous install in $PREFIX/project."
+  echo "The rejected install is kept in $PREFIX/project.prev; run --rollback again to swap back."
   exit 0
 fi
 REPO_DIR="${REPO_DIR:-${TERRAIN3D_REPO:-$SCRIPT_DIR/../Terrain3D}}"
@@ -178,16 +215,24 @@ done
 # 2. Reinstall from the checkout, keeping the existing shortcuts
 echo "Installing from $PROJECT_DIR into $PREFIX..."
 if [[ -d "$PREFIX/project" ]]; then
-  rm -rf "$PREFIX/project.prev"
-  cp -a "$PREFIX/project" "$PREFIX/project.prev"
+  # Copy first, then rename: an interrupted or failed copy must not replace the
+  # good backup with a partial one.
+  rm -rf "$PREFIX/project.prev.tmp.$$" "$PREFIX/project.prev"
+  cp -a "$PREFIX/project" "$PREFIX/project.prev.tmp.$$"
+  mv "$PREFIX/project.prev.tmp.$$" "$PREFIX/project.prev"
   echo "Kept the current install as $PREFIX/project.prev"
 fi
-bash "$SCRIPT_DIR/install.sh" \
+if ! bash "$SCRIPT_DIR/install.sh" \
   --prefix "$PREFIX" \
   --godot "$GODOT_PATH" \
   --source-project "$PROJECT_DIR" \
   --no-menu \
-  --no-desktop
+  --no-desktop; then
+  echo "Update failed: the install in $PREFIX is incomplete." >&2
+  echo "The previous install is kept in $PREFIX/project.prev." >&2
+  echo "Restore it with: $SCRIPT_DIR/update.sh --rollback" >&2
+  exit 1
+fi
 
 # 3. Verify the installed result
 echo "Verifying the install..."
@@ -203,9 +248,17 @@ for target in debug release; do
   fi
 done
 
-if ! bash "$SCRIPT_DIR/doctor.sh" --prefix "$PREFIX"; then
+if verify_classes "$PREFIX"; then
+  printf '[OK]   Godot loads Terrain3D and Terrain3DData from the new install\n'
+else
+  printf '[FAIL] Godot cannot load Terrain3D from the new install\n'
   FAILED=1
 fi
+
+# doctor.sh also checks shortcuts, which this update deliberately leaves alone
+# (--no-menu --no-desktop). Show it, but do not fail on shortcut state.
+echo "doctor.sh (informational):"
+bash "$SCRIPT_DIR/doctor.sh" --prefix "$PREFIX" || true
 
 if [[ -x "$HOME/.local/bin/terrain3d" ]]; then
   "$HOME/.local/bin/terrain3d" --version
