@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -161,6 +162,58 @@ def test_rollback_restores_the_previous_install(tmp_path: Path) -> None:
 
     doc = _run([DOCTOR_SH], env)
     assert doc.returncode == 0, doc.stdout
+
+
+@requires_local_install
+def test_rollback_restores_the_matching_commit_stamp(tmp_path: Path) -> None:
+    """The commit stamp sits at the prefix root, so a rollback must swap it too.
+    Otherwise --version and the manifest name the install that was replaced."""
+    env = _isolated_env(tmp_path)
+    prefix = Path(env["XDG_DATA_HOME"]) / "terrain3d"
+    repo = LOCAL_PROJECT.parent
+    manifest_path = prefix / "install-manifest.json"
+    stamp_path = prefix / "install-source.txt"
+    launcher = Path(env["HOME"]) / ".local" / "bin" / "terrain3d"
+
+    installed = _run([INSTALL_SH, "--godot", LOCAL_GODOT, "--source-project", LOCAL_PROJECT], env)
+    assert installed.returncode == 0, installed.stderr
+
+    # Stand in for the commit the kept install came from.
+    old_commit = "0123456789ab"
+    old_branch = "old-build"
+    old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    old_manifest["terrain3d_commit"] = old_commit
+    old_manifest["terrain3d_branch"] = old_branch
+    manifest_path.write_text(json.dumps(old_manifest, indent=2) + "\n", encoding="utf-8")
+    stamp_path.write_text(f"Source: {old_branch} @ {old_commit}\n", encoding="utf-8")
+
+    updated = _run([UPDATE_SH, "--repo", repo, "--skip-build"], env)
+    assert updated.returncode == 0, updated.stderr
+
+    # The update stamps the new commit.
+    new_commit = json.loads(manifest_path.read_text(encoding="utf-8"))["terrain3d_commit"]
+    assert new_commit != old_commit
+    before = subprocess.run([str(launcher), "--version"], env=env, capture_output=True, text=True, check=True)
+    assert f"@ {new_commit}" in before.stdout
+
+    res = _run([UPDATE_SH, "--rollback"], env)
+    assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+
+    rolled = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert rolled["terrain3d_commit"] == old_commit
+    assert rolled["terrain3d_branch"] == old_branch
+    assert stamp_path.read_text(encoding="utf-8") == f"Source: {old_branch} @ {old_commit}\n"
+
+    after = subprocess.run([str(launcher), "--version"], env=env, capture_output=True, text=True, check=True)
+    assert f"Source: {old_branch} @ {old_commit}" in after.stdout
+    assert new_commit not in after.stdout
+
+    # A second rollback swaps the stamps back with the installs.
+    again = _run([UPDATE_SH, "--rollback"], env)
+    assert again.returncode == 0, again.stderr
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["terrain3d_commit"] == new_commit
+    back = subprocess.run([str(launcher), "--version"], env=env, capture_output=True, text=True, check=True)
+    assert f"@ {new_commit}" in back.stdout
 
 
 def test_rollback_without_a_previous_install_fails(tmp_path: Path) -> None:

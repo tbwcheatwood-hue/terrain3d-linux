@@ -110,6 +110,29 @@ done
 
 PREFIX="$(realpath -m -- "$PREFIX" 2>/dev/null || printf '%s\n' "$PREFIX")"
 
+# The commit stamp sits at the prefix root, not inside project/, so it needs its
+# own kept copy. Without it a rollback would leave --version naming the install
+# it just replaced.
+MANIFEST="$PREFIX/install-manifest.json"
+SOURCE_STAMP="$PREFIX/install-source.txt"
+MANIFEST_KEPT="$PREFIX/install-manifest.prev.json"
+SOURCE_STAMP_KEPT="$PREFIX/install-source.prev.txt"
+
+# Swaps two paths. A path missing on one side stays missing.
+swap_paths() {
+  local a="$1" b="$2" tmp="$1.tmp.$$"
+  if [[ -e "$a" ]]; then mv "$a" "$tmp"; fi
+  if [[ -e "$b" ]]; then mv "$b" "$a"; fi
+  if [[ -e "$tmp" ]]; then mv "$tmp" "$b"; fi
+}
+
+# Swaps the install with its kept copy, commit stamp included.
+swap_install() {
+  swap_paths "$PREFIX/project" "$PREFIX/project.prev"
+  swap_paths "$MANIFEST" "$MANIFEST_KEPT"
+  swap_paths "$SOURCE_STAMP" "$SOURCE_STAMP_KEPT"
+}
+
 if [[ $ROLLBACK -eq 1 ]]; then
   if [[ ! -d "$PREFIX/project.prev" ]]; then
     echo "No previous install to roll back to in $PREFIX." >&2
@@ -126,20 +149,10 @@ if [[ $ROLLBACK -eq 1 ]]; then
       exit 1
     fi
   done
-  if [[ -d "$PREFIX/project" ]]; then
-    mv "$PREFIX/project" "$PREFIX/project.rejected.$$"
-    mv "$PREFIX/project.prev" "$PREFIX/project"
-    mv "$PREFIX/project.rejected.$$" "$PREFIX/project.prev"
-  else
-    mv "$PREFIX/project.prev" "$PREFIX/project"
-  fi
+  swap_install
   if ! verify_classes "$PREFIX"; then
     echo "The previous install does not load Terrain3D; putting the current one back." >&2
-    if [[ -d "$PREFIX/project.prev" ]]; then
-      mv "$PREFIX/project" "$PREFIX/project.broken.$$"
-      mv "$PREFIX/project.prev" "$PREFIX/project"
-      rm -rf "$PREFIX/project.broken.$$"
-    fi
+    swap_install
     exit 1
   fi
   echo "Rolled back to the previous install in $PREFIX/project."
@@ -220,6 +233,8 @@ if [[ -d "$PREFIX/project" ]]; then
   rm -rf "$PREFIX/project.prev.tmp.$$" "$PREFIX/project.prev"
   cp -a "$PREFIX/project" "$PREFIX/project.prev.tmp.$$"
   mv "$PREFIX/project.prev.tmp.$$" "$PREFIX/project.prev"
+  if [[ -f "$MANIFEST" ]]; then cp -a "$MANIFEST" "$MANIFEST_KEPT"; else rm -f "$MANIFEST_KEPT"; fi
+  if [[ -f "$SOURCE_STAMP" ]]; then cp -a "$SOURCE_STAMP" "$SOURCE_STAMP_KEPT"; else rm -f "$SOURCE_STAMP_KEPT"; fi
   echo "Kept the current install as $PREFIX/project.prev"
 fi
 if ! bash "$SCRIPT_DIR/install.sh" \
