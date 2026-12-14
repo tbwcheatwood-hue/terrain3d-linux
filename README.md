@@ -91,6 +91,18 @@ cd terrain3d-linux
 
 You can also pass `--zip /path/to/Terrain3D_v1.1.0-stable.zip`, `--prefix DIR`, `--no-menu`, or `--no-desktop`.
 
+### Option C: Update an Existing Install From Your Own Checkout
+
+If you build Terrain3D from source, refresh the per-user install with one command:
+
+```bash
+./update.sh
+./update.sh --repo /path/to/Terrain3D   # checkout in a non-default place
+./update.sh --skip-build                # reuse the libraries already built
+```
+
+`update.sh` finds the checkout (`../Terrain3D` by default, or `$TERRAIN3D_REPO`), rebuilds `template_debug` and `template_release` with `scons`, reinstalls from the checkout while keeping the existing menu and desktop shortcuts, then verifies that both installed libraries match the build, runs `doctor.sh`, and prints the installed version. Use `--prefix DIR`, `--godot PATH`, `--scons PATH`, and `--jobs N` to override the defaults.
+
 ---
 
 ## Launching Terrain3D

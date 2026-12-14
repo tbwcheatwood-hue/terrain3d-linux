@@ -1,0 +1,143 @@
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from test_install import (
+    DOCTOR_SH,
+    INSTALL_SH,
+    LOCAL_GODOT,
+    LOCAL_PROJECT,
+    REPO_ROOT,
+    _isolated_env,
+)
+
+UPDATE_SH = REPO_ROOT / "update.sh"
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _run(args, env, **kwargs):
+    return subprocess.run(
+        ["bash", *[str(a) for a in args]],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        **kwargs,
+    )
+
+
+def test_update_help_lists_options() -> None:
+    res = _run([UPDATE_SH, "--help"], os.environ.copy())
+    assert res.returncode == 0
+    assert "--repo" in res.stdout
+    assert "--skip-build" in res.stdout
+
+
+def test_update_fails_without_an_existing_install(tmp_path: Path) -> None:
+    env = _isolated_env(tmp_path)
+    res = _run(
+        [
+            UPDATE_SH,
+            "--repo",
+            LOCAL_PROJECT.parent,
+            "--godot",
+            LOCAL_GODOT,
+            "--skip-build",
+        ],
+        env,
+    )
+    assert res.returncode == 1
+    assert "No existing install" in res.stderr
+
+
+def test_update_fails_on_a_bad_checkout(tmp_path: Path) -> None:
+    env = _isolated_env(tmp_path)
+    res = _run([UPDATE_SH, "--repo", tmp_path / "not-terrain3d"], env)
+    assert res.returncode == 1
+    assert "Terrain3D checkout not found" in res.stderr
+
+
+@pytest.mark.skipif(
+    not (LOCAL_GODOT.is_file() and LOCAL_PROJECT.is_dir()),
+    reason="Local Godot 4.7.2 binary and Terrain3D checkout required for offline update test",
+)
+def test_update_rebuilds_both_targets_and_reinstalls(tmp_path: Path) -> None:
+    env = _isolated_env(tmp_path)
+    prefix = Path(env["XDG_DATA_HOME"]) / "terrain3d"
+    repo = LOCAL_PROJECT.parent
+    bin_dir = repo / "project" / "addons" / "terrain_3d" / "bin"
+
+    installed = _run(
+        [INSTALL_SH, "--godot", LOCAL_GODOT, "--source-project", LOCAL_PROJECT],
+        env,
+    )
+    assert installed.returncode == 0, installed.stderr
+
+    # A stub scons keeps the test fast and records what the update asked for.
+    stub_dir = tmp_path / "stub-bin"
+    stub_dir.mkdir()
+    log = tmp_path / "scons-calls.log"
+    stub = stub_dir / "scons"
+    stub.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$SCONS_STUB_LOG"\nexit 0\n', encoding="utf-8")
+    stub.chmod(0o755)
+    env["SCONS_STUB_LOG"] = str(log)
+    env["PATH"] = f"{stub_dir}:{env['PATH']}"
+
+    res = _run(
+        [
+            UPDATE_SH,
+            "--repo",
+            repo,
+            "--godot",
+            LOCAL_GODOT,
+            "--scons",
+            stub,
+            "--jobs",
+            "2",
+        ],
+        env,
+    )
+    assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+
+    calls = log.read_text(encoding="utf-8").strip().splitlines()
+    assert any("template_debug" in c and "platform=linux" in c for c in calls), calls
+    assert any("template_release" in c and "platform=linux" in c for c in calls), calls
+
+    for target in ("debug", "release"):
+        name = f"libterrain.linux.{target}.x86_64.so"
+        assert _sha256(bin_dir / name) == _sha256(prefix / "project" / "addons" / "terrain_3d" / "bin" / name)
+
+    assert "[OK]   installed debug library matches the build" in res.stdout
+    assert "[OK]   installed release library matches the build" in res.stdout
+    assert "Update complete" in res.stdout
+
+    doc = _run([DOCTOR_SH], env)
+    assert doc.returncode == 0, doc.stdout
+    assert "[FAIL]" not in doc.stdout
+
+    launcher = Path(env["HOME"]) / ".local" / "bin" / "terrain3d"
+    version = subprocess.run([str(launcher), "--version"], env=env, capture_output=True, text=True, check=True)
+    assert "v1.1.0-stable" in version.stdout
+
+
+@pytest.mark.skipif(
+    not (LOCAL_GODOT.is_file() and LOCAL_PROJECT.is_dir()),
+    reason="Local Godot 4.7.2 binary and Terrain3D checkout required for offline update test",
+)
+def test_update_defaults_to_the_sibling_checkout(tmp_path: Path) -> None:
+    env = _isolated_env(tmp_path)
+    installed = _run(
+        [INSTALL_SH, "--godot", LOCAL_GODOT, "--source-project", LOCAL_PROJECT],
+        env,
+    )
+    assert installed.returncode == 0, installed.stderr
+
+    res = _run([UPDATE_SH, "--skip-build"], env)
+    assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+    assert str(LOCAL_PROJECT.parent) in res.stdout
