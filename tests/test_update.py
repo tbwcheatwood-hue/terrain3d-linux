@@ -12,6 +12,7 @@ from test_install import (
     LOCAL_PROJECT,
     REPO_ROOT,
     _isolated_env,
+    requires_local_install,
 )
 
 UPDATE_SH = REPO_ROOT / "update.sh"
@@ -41,17 +42,12 @@ def test_update_help_lists_options() -> None:
 
 def test_update_fails_without_an_existing_install(tmp_path: Path) -> None:
     env = _isolated_env(tmp_path)
-    res = _run(
-        [
-            UPDATE_SH,
-            "--repo",
-            LOCAL_PROJECT.parent,
-            "--godot",
-            LOCAL_GODOT,
-            "--skip-build",
-        ],
-        env,
-    )
+    # A minimal checkout keeps this test independent of the machine's paths:
+    # the repo check passes, then the missing install is reported.
+    fake_repo = tmp_path / "Terrain3D"
+    (fake_repo / "project").mkdir(parents=True)
+    (fake_repo / "SConstruct").write_text("", encoding="utf-8")
+    res = _run([UPDATE_SH, "--repo", fake_repo, "--skip-build"], env)
     assert res.returncode == 1
     assert "No existing install" in res.stderr
 
@@ -63,10 +59,7 @@ def test_update_fails_on_a_bad_checkout(tmp_path: Path) -> None:
     assert "Terrain3D checkout not found" in res.stderr
 
 
-@pytest.mark.skipif(
-    not (LOCAL_GODOT.is_file() and LOCAL_PROJECT.is_dir()),
-    reason="Local Godot 4.7.2 binary and Terrain3D checkout required for offline update test",
-)
+@requires_local_install
 def test_update_rebuilds_both_targets_and_reinstalls(tmp_path: Path) -> None:
     env = _isolated_env(tmp_path)
     prefix = Path(env["XDG_DATA_HOME"]) / "terrain3d"
@@ -126,10 +119,7 @@ def test_update_rebuilds_both_targets_and_reinstalls(tmp_path: Path) -> None:
     assert "v1.1.0-stable" in version.stdout
 
 
-@pytest.mark.skipif(
-    not (LOCAL_GODOT.is_file() and LOCAL_PROJECT.is_dir()),
-    reason="Local Godot 4.7.2 binary and Terrain3D checkout required for offline update test",
-)
+@requires_local_install
 def test_update_defaults_to_the_sibling_checkout(tmp_path: Path) -> None:
     env = _isolated_env(tmp_path)
     installed = _run(
@@ -141,3 +131,40 @@ def test_update_defaults_to_the_sibling_checkout(tmp_path: Path) -> None:
     res = _run([UPDATE_SH, "--skip-build"], env)
     assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
     assert str(LOCAL_PROJECT.parent) in res.stdout
+
+
+@requires_local_install
+def test_rollback_restores_the_previous_install(tmp_path: Path) -> None:
+    env = _isolated_env(tmp_path)
+    prefix = Path(env["XDG_DATA_HOME"]) / "terrain3d"
+    repo = LOCAL_PROJECT.parent
+
+    installed = _run(
+        [INSTALL_SH, "--godot", LOCAL_GODOT, "--source-project", LOCAL_PROJECT],
+        env,
+    )
+    assert installed.returncode == 0, installed.stderr
+
+    updated = _run([UPDATE_SH, "--repo", repo, "--skip-build"], env)
+    assert updated.returncode == 0, updated.stderr
+    assert (prefix / "project.prev").is_dir()
+
+    # Mark the "bad" install, then roll back: the mark must disappear.
+    marker = prefix / "project" / "demo" / "src" / "GraphicsPanel.gd"
+    marker.write_text(marker.read_text(encoding="utf-8") + "\n# bad build\n", encoding="utf-8")
+
+    res = _run([UPDATE_SH, "--rollback"], env)
+    assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+    assert "Rolled back" in res.stdout
+    assert "# bad build" not in marker.read_text(encoding="utf-8")
+    assert "# bad build" in (prefix / "project.prev" / "demo" / "src" / "GraphicsPanel.gd").read_text(encoding="utf-8")
+
+    doc = _run([DOCTOR_SH], env)
+    assert doc.returncode == 0, doc.stdout
+
+
+def test_rollback_without_a_previous_install_fails(tmp_path: Path) -> None:
+    env = _isolated_env(tmp_path)
+    res = _run([UPDATE_SH, "--rollback"], env)
+    assert res.returncode == 1
+    assert "No previous install" in res.stderr

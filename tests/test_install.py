@@ -10,8 +10,27 @@ INSTALL_SH = REPO_ROOT / "install.sh"
 DOCTOR_SH = REPO_ROOT / "doctor.sh"
 UNINSTALL_SH = REPO_ROOT / "uninstall.sh"
 
-LOCAL_GODOT = Path("/home/livingroom/JAWBS/living-atlas/.tools/Godot_v4.7.2-stable_linux.x86_64")
-LOCAL_PROJECT = Path("/home/livingroom/JAWBS/Terrain3D/project")
+# The offline tests need a real Godot 4.7.2 binary and an unpacked Terrain3D
+# checkout. Point TERRAIN3D_GODOT and TERRAIN3D_PROJECT at them; the defaults
+# below are the developer machine's paths, so CI and other machines skip.
+DEFAULT_GODOT = Path("/home/livingroom/JAWBS/living-atlas/.tools/Godot_v4.7.2-stable_linux.x86_64")
+DEFAULT_PROJECT = Path("/home/livingroom/JAWBS/Terrain3D/project")
+
+LOCAL_GODOT = Path(os.environ.get("TERRAIN3D_GODOT", str(DEFAULT_GODOT))).expanduser()
+LOCAL_PROJECT = Path(os.environ.get("TERRAIN3D_PROJECT", str(DEFAULT_PROJECT))).expanduser()
+
+SKIP_REASON = (
+    "Offline install test needs a Godot 4.7.2 binary and a Terrain3D checkout: "
+    f"TERRAIN3D_GODOT={LOCAL_GODOT} (file: {LOCAL_GODOT.is_file()}), "
+    f"TERRAIN3D_PROJECT={LOCAL_PROJECT} (dir: {LOCAL_PROJECT.is_dir()})"
+)
+
+
+def local_install_parts_available() -> bool:
+    return LOCAL_GODOT.is_file() and os.access(LOCAL_GODOT, os.X_OK) and LOCAL_PROJECT.is_dir()
+
+
+requires_local_install = pytest.mark.skipif(not local_install_parts_available(), reason=SKIP_REASON)
 
 
 def _isolated_env(tmp_path: Path) -> dict[str, str]:
@@ -32,10 +51,7 @@ def _isolated_env(tmp_path: Path) -> dict[str, str]:
     return env
 
 
-@pytest.mark.skipif(
-    not (LOCAL_GODOT.is_file() and LOCAL_PROJECT.is_dir()),
-    reason="Local Godot 4.7.2 binary and Terrain3D checkout required for offline install test",
-)
+@requires_local_install
 def test_isolated_install_doctor_and_uninstall(tmp_path: Path) -> None:
     env = _isolated_env(tmp_path)
     home = Path(env["HOME"])
@@ -75,12 +91,17 @@ def test_isolated_install_doctor_and_uninstall(tmp_path: Path) -> None:
     assert manifest["terrain3d_version"] == "v1.1.0-stable"
     assert manifest["godot_version"].startswith("4.7.2")
     assert manifest["source_mode"] == "source-project"
+    # The install records which git build it came from.
+    assert manifest["terrain3d_commit"], "manifest must record the source commit"
+    assert len(manifest["terrain3d_commit"]) >= 7
+    assert manifest["terrain3d_branch"]
 
     # 2. Launcher CLI checks
     assert launcher.is_file() and os.access(launcher, os.X_OK)
     ver = subprocess.run([str(launcher), "--version"], env=env, capture_output=True, text=True, check=True)
     assert "Terrain3D v1.1.0-stable" in ver.stdout
     assert "4.7.2" in ver.stdout
+    assert f"Source: {manifest['terrain3d_branch']} @ {manifest['terrain3d_commit']}" in ver.stdout
 
     hlp = subprocess.run([str(launcher), "--help"], env=env, capture_output=True, text=True, check=True)
     assert "--editor" in hlp.stdout

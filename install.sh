@@ -222,16 +222,31 @@ echo "Verified Terrain3D GDExtension registration in Godot."
 
 # 4. Write install-manifest.json
 INSTALLED_AT="$(date -Is)"
-python3 - "$PREFIX/install-manifest.json" "$TERRAIN3D_VERSION" "$GODOT_REPORTED_VERSION" "$PREFIX" "$SOURCE_MODE" "$TERRAIN3D_ZIP_USED_SHA256" "$GODOT_ZIP_USED_SHA256" "$INSTALLED_AT" <<'PYEOF'
+
+# Record which git build the source project came from (empty for release zips).
+T3D_COMMIT=""
+T3D_BRANCH=""
+if [[ -n "$SOURCE_PROJECT" ]] && command -v git >/dev/null 2>&1 \
+  && git -C "$SOURCE_PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
+  T3D_COMMIT="$(git -C "$SOURCE_PROJECT" rev-parse --short=12 HEAD 2>/dev/null || true)"
+  T3D_BRANCH="$(git -C "$SOURCE_PROJECT" branch --show-current 2>/dev/null || true)"
+  if [[ -n "$T3D_COMMIT" ]] && ! git -C "$SOURCE_PROJECT" diff --quiet HEAD -- 2>/dev/null; then
+    T3D_COMMIT="$T3D_COMMIT-dirty"
+  fi
+fi
+
+python3 - "$PREFIX/install-manifest.json" "$TERRAIN3D_VERSION" "$GODOT_REPORTED_VERSION" "$PREFIX" "$SOURCE_MODE" "$TERRAIN3D_ZIP_USED_SHA256" "$GODOT_ZIP_USED_SHA256" "$INSTALLED_AT" "$T3D_COMMIT" "$T3D_BRANCH" <<'PYEOF'
 import json, sys
 
-out_path, t3d_ver, godot_ver, prefix, source_mode, t3d_sha, godot_sha, installed_at = sys.argv[1:]
+out_path, t3d_ver, godot_ver, prefix, source_mode, t3d_sha, godot_sha, installed_at, commit, branch = sys.argv[1:]
 manifest = {
     "app_name": "Terrain3D",
     "terrain3d_version": t3d_ver,
     "godot_version": godot_ver,
     "prefix": prefix,
     "source_mode": source_mode,
+    "terrain3d_commit": commit or None,
+    "terrain3d_branch": branch or None,
     "terrain3d_zip_sha256": t3d_sha or None,
     "godot_zip_sha256": godot_sha or None,
     "installed_at": installed_at,
@@ -303,6 +318,13 @@ while [[ \$# -gt 0 ]]; do
       ;;
     --version)
       echo "Terrain3D v1.1.0-stable (Godot \$("\$GODOT_BIN" --version | head -n 1))"
+      if [[ -f "\$PREFIX/install-manifest.json" ]]; then
+        COMMIT="\$(sed -n 's/.*"terrain3d_commit": "\\([^"]*\\)".*/\\1/p' "\$PREFIX/install-manifest.json")"
+        BRANCH="\$(sed -n 's/.*"terrain3d_branch": "\\([^"]*\\)".*/\\1/p' "\$PREFIX/install-manifest.json")"
+        if [[ -n "\$COMMIT" && "\$COMMIT" != "null" ]]; then
+          echo "Source: \${BRANCH:+\$BRANCH @ }\$COMMIT"
+        fi
+      fi
       exit 0
       ;;
     -h|--help)

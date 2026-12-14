@@ -138,11 +138,16 @@ Double-click **`Terrain3D`** on your Desktop (or open it from your GNOME/desktop
 | `V` | Toggle first-person / third-person camera |
 | `G` | Toggle gravity |
 | `C` | Toggle terrain collision |
+| `F6` | Toggle the graphics quality panel (presets Low/Medium/High/Ultra, SSAO, fog, triplanar, AA, live FPS) |
 | `F9` | Cycle HUD visibility |
 | `F10` | Cycle viewport debug draw mode (including wireframe) |
 | `F11` | Toggle fullscreen / windowed |
 | `Esc` / `F12` | Toggle mouse capture |
 | `F8` | Quit demo |
+
+### Graphics Quality Panel (`F6`)
+
+Press `F6` in the demo to open a compact panel in the top-right corner. It starts on **High** and offers four presets — **Low**, **Medium**, **High** and **Ultra** — that set shadow cascades (1/2/4), shadow distance (128 m to 1024 m), SSAO strength, depth and height fog with aerial perspective, MSAA/FXAA/TAA, terrain mesh block size and cull margin. Single toggles for **Shadows**, **SSAO**, **Fog**, **Triplanar** and **AA** override the preset without changing it, and a live FPS readout shows the cost. The panel keeps `F9` free for the demo HUD.
 
 ---
 

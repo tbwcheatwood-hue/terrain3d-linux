@@ -10,6 +10,7 @@ REPO_DIR="${TERRAIN3D_REPO:-}"
 GODOT_PATH=""
 SCONS_BIN=""
 SKIP_BUILD=0
+ROLLBACK=0
 JOBS="$(nproc 2>/dev/null || echo 4)"
 
 usage() {
@@ -26,6 +27,7 @@ Options:
   --scons PATH           Path to scons (default: <repo>/.venv-build/bin/scons, else PATH)
   --jobs N               Parallel build jobs (default: number of CPUs)
   --skip-build           Use the libraries already built in the checkout
+  --rollback             Restore the previous install (kept as project.prev)
   -h, --help             Show this help message and exit
 EOF
 }
@@ -68,6 +70,10 @@ while [[ $# -gt 0 ]]; do
       SKIP_BUILD=1
       shift
       ;;
+    --rollback)
+      ROLLBACK=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -81,6 +87,28 @@ while [[ $# -gt 0 ]]; do
 done
 
 PREFIX="$(realpath -m -- "$PREFIX" 2>/dev/null || printf '%s\n' "$PREFIX")"
+
+if [[ $ROLLBACK -eq 1 ]]; then
+  if [[ ! -d "$PREFIX/project.prev" ]]; then
+    echo "No previous install to roll back to in $PREFIX." >&2
+    echo "Each update keeps one copy as project.prev." >&2
+    exit 1
+  fi
+  if [[ -d "$PREFIX/project" ]]; then
+    mv "$PREFIX/project" "$PREFIX/project.rejected.$$"
+    mv "$PREFIX/project.prev" "$PREFIX/project"
+    mv "$PREFIX/project.rejected.$$" "$PREFIX/project.prev"
+  else
+    mv "$PREFIX/project.prev" "$PREFIX/project"
+  fi
+  echo "Rolled back to the previous install in $PREFIX/project."
+  echo "The rejected install is kept in $PREFIX/project.prev; run --rollback again to swap back."
+  if ! bash "$SCRIPT_DIR/doctor.sh" --prefix "$PREFIX"; then
+    echo "Rolled back, but doctor.sh reports problems." >&2
+    exit 1
+  fi
+  exit 0
+fi
 REPO_DIR="${REPO_DIR:-${TERRAIN3D_REPO:-$SCRIPT_DIR/../Terrain3D}}"
 REPO_DIR="$(realpath -m -- "$REPO_DIR" 2>/dev/null || printf '%s\n' "$REPO_DIR")"
 
@@ -149,6 +177,11 @@ done
 
 # 2. Reinstall from the checkout, keeping the existing shortcuts
 echo "Installing from $PROJECT_DIR into $PREFIX..."
+if [[ -d "$PREFIX/project" ]]; then
+  rm -rf "$PREFIX/project.prev"
+  cp -a "$PREFIX/project" "$PREFIX/project.prev"
+  echo "Kept the current install as $PREFIX/project.prev"
+fi
 bash "$SCRIPT_DIR/install.sh" \
   --prefix "$PREFIX" \
   --godot "$GODOT_PATH" \
